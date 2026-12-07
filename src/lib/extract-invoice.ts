@@ -12,7 +12,8 @@ Rules:
 - Copy dates exactly as printed into invoiceDateRaw and dueDateRaw. Only fill invoiceDate and dueDate (YYYY-MM-DD) if the date is unambiguous; otherwise return null for them.
 - Write money values as plain numbers, with no currency symbols and no thousands separators.
 - Do not calculate or correct totals. Copy what is printed, even if it looks wrong.
-- Line items are the billed items only. Do not include subtotal, tax, discount or total rows as line items.`;
+- Line items are the billed items, plus any discount or credit rows. Write a discount or credit as a line item with a negative amount.
+- Do not include subtotal, tax or total rows as line items.`;
 
 // Thrown when Gemini answered but the answer isn't usable, so the route can tell it apart from SDK/API errors.
 export class ExtractionFormatError extends Error {}

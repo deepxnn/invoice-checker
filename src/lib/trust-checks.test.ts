@@ -117,6 +117,51 @@ describe("runTrustChecks", () => {
     expect(find(invoice, "dates-make-sense").status).toBe("not_checked");
   });
 
+  it("flags an ambiguous date even when the AI converted it, naming both meanings", () => {
+    const invoice = cleanInvoice({ invoiceDateRaw: "03/04/2026", invoiceDate: "2026-04-03" });
+    const check = find(invoice, "dates-read");
+    expect(check.status).toBe("review");
+    expect(check.reason).toBe(
+      'Invoice date is printed as "03/04/2026". It was read as 3 Apr 2026, but it could also mean 4 Mar 2026. Please confirm.',
+    );
+    expect(runTrustChecks(invoice, TODAY).overall).toBe("needs_review");
+  });
+
+  it("flags an ambiguous due date the AI converted month-first", () => {
+    const invoice = cleanInvoice({ dueDateRaw: "12/11/2026", dueDate: "2026-12-11" });
+    expect(find(invoice, "dates-read").reason).toBe(
+      'Due date is printed as "12/11/2026". It was read as 11 Dec 2026, but it could also mean 12 Nov 2026. Please confirm.',
+    );
+  });
+
+  it("flags an ambiguous date the AI left as null exactly once", () => {
+    const invoice = cleanInvoice({ invoiceDateRaw: "03/04/2026", invoiceDate: null });
+    const flagged = runTrustChecks(invoice, TODAY).checks.filter((c) => c.status === "review");
+    expect(flagged.map((c) => c.id)).toEqual(["dates-read"]);
+  });
+
+  it("does not flag a date that can only be read one way (25/04/2026)", () => {
+    const invoice = cleanInvoice({ invoiceDateRaw: "25/04/2026", invoiceDate: "2026-04-25" });
+    expect(find(invoice, "dates-read").status).toBe("pass");
+  });
+
+  it("does not flag a date that is the same either way (04/04/2026)", () => {
+    const invoice = cleanInvoice({ invoiceDateRaw: "04/04/2026", invoiceDate: "2026-04-04" });
+    expect(find(invoice, "dates-read").status).toBe("pass");
+  });
+
+  it("flags a printed but unreadable due date only in the date check", () => {
+    const invoice = cleanInvoice({ dueDateRaw: "Due on receipt", dueDate: null });
+    const flagged = runTrustChecks(invoice, TODAY).checks.filter((c) => c.status === "review");
+    expect(flagged.map((c) => c.id)).toEqual(["dates-read"]);
+    expect(find(invoice, "dates-read").reason).toBe(
+      "Due date is printed as \"Due on receipt\", which couldn't be read as a clear date. Please confirm.",
+    );
+    expect(find(invoice, "due-date-and-currency").reason).toBe(
+      'A due date is printed ("Due on receipt") and the currency (GBP) was found. The date itself is checked separately below.',
+    );
+  });
+
   it("lists the invoice date as missing only when nothing was printed", () => {
     const invoice = cleanInvoice({ invoiceDateRaw: null, invoiceDate: null });
     const check = find(invoice, "required-fields");

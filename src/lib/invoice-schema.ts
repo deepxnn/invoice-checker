@@ -40,7 +40,7 @@ export const invoiceSchema = z.object({
   lineItems: z
     .array(lineItemSchema)
     .describe(
-      "Billed items only. Exclude subtotal, tax, discount and total rows.",
+      "Billed items, plus discount or credit rows as items with a negative amount. Exclude subtotal, tax and total rows.",
     ),
   subtotal: money,
   tax: money,

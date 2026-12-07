@@ -3,10 +3,12 @@
 import type { ReactNode } from "react";
 
 import type { Invoice, LineItem } from "@/lib/invoice-schema";
+import { DUPLICATE_RULES } from "@/lib/duplicate-check";
 import {
   cents,
   formatCents,
   formatDate,
+  isAmbiguousDate,
   lineMathsWrong,
   type Check,
   type CheckStatus,
@@ -41,7 +43,7 @@ function linesWhere(invoice: Invoice, test: (item: LineItem) => boolean): FieldK
 
 // Which fields to mark "Check this" when a check needs review. Each entry mirrors the conditions
 // of the check with the same id in src/lib/trust-checks.ts or src/lib/duplicate-check.ts.
-const FIELDS_FLAGGED_BY_CHECK: Record<string, (invoice: Invoice) => FieldKey[]> = {
+const FIELDS_FLAGGED_BY_CHECK: Record<string, (invoice: Invoice, check: Check) => FieldKey[]> = {
   "required-fields": (inv) =>
     when(
       [blank(inv.vendorName), "vendorName"],
@@ -51,11 +53,11 @@ const FIELDS_FLAGGED_BY_CHECK: Record<string, (invoice: Invoice) => FieldKey[]> 
       [inv.lineItems.length === 0, "lineItems"],
     ),
   "due-date-and-currency": (inv) =>
-    when([inv.dueDate === null, "dueDate"], [blank(inv.currency), "currency"]),
+    when([inv.dueDate === null && blank(inv.dueDateRaw), "dueDate"], [blank(inv.currency), "currency"]),
   "dates-read": (inv) =>
     when(
-      [!blank(inv.invoiceDateRaw) && inv.invoiceDate === null, "invoiceDate"],
-      [!blank(inv.dueDateRaw) && inv.dueDate === null, "dueDate"],
+      [!blank(inv.invoiceDateRaw) && (inv.invoiceDate === null || isAmbiguousDate(inv.invoiceDateRaw)), "invoiceDate"],
+      [!blank(inv.dueDateRaw) && (inv.dueDate === null || isAmbiguousDate(inv.dueDateRaw)), "dueDate"],
     ),
   "line-item-maths": (inv) => linesWhere(inv, lineMathsWrong),
   "lines-match-subtotal": (inv) => {
@@ -69,14 +71,22 @@ const FIELDS_FLAGGED_BY_CHECK: Record<string, (invoice: Invoice) => FieldKey[]> 
       [inv.dueDate !== null && inv.invoiceDate !== null && inv.dueDate < inv.invoiceDate, "dueDate"],
     ),
   "total-above-zero": () => ["total"],
-  duplicates: () => ["vendorName", "invoiceNumber"],
+  duplicates: (_inv, check) => {
+    const fired = new Set(check.rules ?? []);
+    return when(
+      [true, "vendorName"],
+      [fired.has(DUPLICATE_RULES.sameFile.id) || fired.has(DUPLICATE_RULES.vendorAndNumber.id), "invoiceNumber"],
+      [fired.has(DUPLICATE_RULES.vendorTotalAndDate.id), "invoiceDate"],
+      [fired.has(DUPLICATE_RULES.vendorTotalAndDate.id), "total"],
+    );
+  },
 };
 
 function flaggedFields(invoice: Invoice, checks: Check[]): Set<FieldKey> {
   return new Set(
     checks
       .filter((c) => c.status === "review")
-      .flatMap((c) => FIELDS_FLAGGED_BY_CHECK[c.id]?.(invoice) ?? []),
+      .flatMap((c) => FIELDS_FLAGGED_BY_CHECK[c.id]?.(invoice, c) ?? []),
   );
 }
 
@@ -170,31 +180,34 @@ function ReadBy({ model }: { model: ModelUsed }) {
 }
 
 // Shown from a local object URL: the file stays in the browser and isn't sent again.
+// Fixed height and sticky, so the invoice stays in view beside the checks instead of stretching with them.
 function InvoicePreview({ file, url }: { file: File; url: string }) {
   const isPdf = file.type === "application/pdf";
+  // Asks the browser's PDF viewer to fit the page width, rather than pick (or remember) a zoom of its own.
+  // Viewers that don't understand these hints ignore them.
+  const pdfUrl = `${url}#view=FitH&toolbar=0&navpanes=0`;
+
   return (
-    <section className="lg:sticky lg:top-6 lg:self-start">
+    <section className="lg:sticky lg:top-4 lg:self-start">
       <h2 className="text-lg font-semibold">Your invoice</h2>
       <p className="mt-1 truncate text-sm text-gray-500">{file.name}</p>
-      <div className="mt-3 overflow-hidden rounded-lg border border-gray-300 bg-white">
+      <div className="mt-2 h-[80vh] overflow-hidden rounded-lg border border-gray-300 bg-gray-100">
+        {/* key={url}: every new file gets a brand-new viewer, so nothing carries over from the last one. */}
         {isPdf ? (
-          <object data={url} type="application/pdf" className="h-[60vh] w-full lg:h-[80vh]">
+          <object key={url} data={pdfUrl} type="application/pdf" className="h-full w-full">
             <p className="p-4">
-              This browser can&apos;t show the PDF here.{" "}
-              <a href={url} target="_blank" rel="noreferrer" className="text-blue-700 underline">
-                Open it in a new tab
-              </a>
-              .
+              This browser can&apos;t show the PDF here. Use &ldquo;Open in new tab&rdquo; below.
             </p>
           </object>
         ) : (
-          <div className="max-h-[60vh] overflow-auto lg:max-h-[80vh]">
-            {/* next/image can't optimise a local blob: URL, so a plain img is the right tool here. */}
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={url} alt={`The uploaded invoice, ${file.name}`} className="h-auto w-full" />
-          </div>
+          // next/image can't optimise a local blob: URL, so a plain img is the right tool here.
+          // eslint-disable-next-line @next/next/no-img-element
+          <img key={url} src={url} alt={`The uploaded invoice, ${file.name}`} className="h-full w-full object-contain" />
         )}
       </div>
+      <a href={url} target="_blank" rel="noreferrer" className="mt-2 inline-block text-sm text-blue-700 underline">
+        Open in new tab
+      </a>
     </section>
   );
 }

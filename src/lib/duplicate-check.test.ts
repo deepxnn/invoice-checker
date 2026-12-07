@@ -66,6 +66,28 @@ describe("checkDuplicates", () => {
     );
   });
 
+  it("records which rule fired, so the screen can highlight the matching fields", () => {
+    expect(checkDuplicates(current({}, "same"), [past({}, { fileHash: "same" })]).rules).toEqual(["same-file"]);
+    expect(checkDuplicates(current(), [past({ total: 100 })]).rules).toEqual(["vendor-and-number"]);
+    expect(checkDuplicates(current(), [past({ invoiceNumber: "INV-0041" })]).rules).toEqual(["vendor-total-and-date"]);
+  });
+
+  it("says only the file was compared when no vendor was found", () => {
+    const check = checkDuplicates(current({ vendorName: null }), [past()]);
+    expect(check.status).toBe("pass");
+    expect(check.reason).toBe("Only checked for an identical file, because no vendor or invoice number was found.");
+  });
+
+  it("says only the file was compared when there is no invoice number and no total or date to match on", () => {
+    const check = checkDuplicates(current({ invoiceNumber: null, total: null }), []);
+    expect(check.reason).toBe("Only checked for an identical file, because no vendor or invoice number was found.");
+  });
+
+  it("keeps the normal pass reason when vendor, total and date can still be matched without a number", () => {
+    const check = checkDuplicates(current({ invoiceNumber: null }), []);
+    expect(check.reason).toBe("No earlier upload matches this vendor and invoice number, amount and date, or file.");
+  });
+
   it("does not flag (c) when only two of vendor, total and date match", () => {
     const history = [
       past({ invoiceNumber: "INV-0041", total: 4901 }),

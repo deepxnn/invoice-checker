@@ -93,3 +93,32 @@
 - "Read by" note for the backup is now "(backup — main model was busy or at its usage limit)".
 - Every 429, from either model, logs one server line with the quota Google names (metric, quota id, dimensions such as model, limit) and the retry delay, e.g. `[extract] 429 from gemini-3.6-flash: quota: …/generate_content_free_tier_requests (GenerateRequestsPerMinutePerProjectPerModel-FreeTier, model=gemini-3.6-flash, limit 10); retry after 33s.` The line is built only from those fields, never the raw message, so no key or invoice data is logged. The next real 429 should show whether the limit was per minute or per day, and per model or shared.
 - Code: `shouldTryBackup`, `isUsageLimit` and `quotaSummary` in `src/lib/model-fallback.ts`. The fallback tests now expect 429 to fall back, and new tests cover the quota summary. 50 tests in total, all passing.
+
+## 7 Dec 2026 – Step 5: Testing
+
+Manual testing with sample invoices found five problems. Each one below says what the test showed, what was wrong, and what we changed.
+
+**1. Ambiguous dates were left to the AI**
+- Test: `gemini-3.5-flash-lite` read the printed date "03/04/2026" as 2026-04-03, even though the instructions say to return null for ambiguous dates. The date check passed it.
+- What was wrong: the check only flagged dates the AI had returned as null, so in practice the AI decided whether a date was ambiguous. That breaks the project rule that our code decides what to trust.
+- Change: our code now decides. A printed date (invoice or due) of the form day/month/year, in either order, is flagged for review whatever the AI converted it to, if its first two numbers are both 12 or under and different. Example reason: 'Invoice date is printed as "03/04/2026". It was read as 3 Apr 2026, but it could also mean 4 Mar 2026. Please confirm.' If the AI returned null, the reason still names both meanings. The results screen highlights that date. 25/04/2026 (only one reading) and 04/04/2026 (same either way) are not flagged.
+
+**2. Discount rows**
+- Test: the AI listed "Municipal discount (10%) -249.00" as a line item, against our instruction. It was right to: without that row, the line items don't add up to the subtotal.
+- What was wrong: our instruction told the AI to leave discounts out of the line items.
+- Change: the extraction instructions and the schema description now say discount and credit rows are line items with a negative amount. Subtotal, tax and total rows are still not line items.
+
+**3. A due date flagged twice**
+- Test: "Due on receipt" appeared under both "Due date and currency" and "Dates read reliably".
+- What was wrong: the due date didn't follow the rule we already use for the invoice date, where a date that's printed but can't be converted is flagged in one place only.
+- Change: the same rule now applies to the due date. "Due date and currency" counts a printed due date as present, and only "Dates read reliably" flags it. Its pass reason quotes the printed text, e.g. 'Due date ("Due on receipt") and currency (GBP) were both found.'
+
+**4. Duplicate highlighting didn't match the rule that fired**
+- What was wrong: a possible duplicate always highlighted vendor and invoice number, even when the match was on vendor, total and date.
+- Change: the duplicate check now records which rule fired (an optional `rules` list on the check). Same file, or same vendor and invoice number, highlights vendor and invoice number. Same vendor, total and invoice date highlights vendor, invoice date and total.
+
+**5. The duplicate pass reason overstated what was checked**
+- What was wrong: when no vendor or invoice number was extracted, the pass reason still said nothing matched "this vendor and invoice number", although only the file could have been compared.
+- Change: when only the identical-file rule could have matched, the pass reason is "Only checked for an identical file, because no vendor or invoice number was found." That's when there's no vendor, or no invoice number and no total and date to match on.
+
+Tests: 10 new. The trust-check tests cover an ambiguous date the AI converted (flagged), one it left as null (flagged once), 25/04/2026 and 04/04/2026 (not flagged), a month-first conversion, and "Due on receipt" flagged once. The duplicate tests cover which rule fired and the file-only pass reason. 60 tests in total, all passing. Lint and build pass.

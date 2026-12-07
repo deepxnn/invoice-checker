@@ -7,6 +7,8 @@ export type Check = {
   label: string;
   status: CheckStatus;
   reason: string;
+  // For a check with several rules (the duplicate check), which ones fired, so the screen can highlight the right fields.
+  rules?: string[];
 };
 
 export type TrustResult = {
@@ -88,12 +90,9 @@ function requiredFields(invoice: Invoice): Check {
 
 function dueDateAndCurrency(invoice: Invoice): Check {
   const problems: string[] = [];
-  if (invoice.dueDate === null) {
-    problems.push(
-      isBlank(invoice.dueDateRaw)
-        ? "No due date was found, and it's needed to schedule the payment."
-        : "The due date couldn't be read reliably, and it's needed to schedule the payment.",
-    );
+  // A printed-but-unclear due date (e.g. "Due on receipt") is flagged by the date check instead, so it isn't reported twice.
+  if (invoice.dueDate === null && isBlank(invoice.dueDateRaw)) {
+    problems.push("No due date was found, and it's needed to schedule the payment.");
   }
   if (isBlank(invoice.currency)) {
     problems.push("No currency was found, so the amount to pay isn't certain.");
@@ -103,18 +102,45 @@ function dueDateAndCurrency(invoice: Invoice): Check {
     "due-date-and-currency",
     "Due date and currency",
     problems,
-    `Due date (${invoice.dueDate && formatDate(invoice.dueDate)}) and currency (${invoice.currency}) were both found.`,
+    invoice.dueDate !== null
+      ? `Due date (${formatDate(invoice.dueDate)}) and currency (${invoice.currency}) were both found.`
+      : `A due date is printed ("${invoice.dueDateRaw?.trim()}") and the currency (${invoice.currency}) was found. The date itself is checked separately below.`,
   );
 }
 
-// Day and month can only be swapped when both are 1–12 and different, e.g. 03/04/2026.
-function ambiguityHint(raw: string): string | null {
+// A purely numeric date whose first two parts are both 1–12 and different, e.g. 03/04/2026, reads
+// differently day-first and month-first. Decided here, not by the AI: in testing a model converted
+// "03/04/2026" to a date even though it was told to return null for ambiguous dates.
+function ambiguousParts(raw: string): { first: number; second: number } | null {
   const match = raw.trim().match(/^(\d{1,2})[/.-](\d{1,2})[/.-]\d{2,4}$/);
   if (!match) return null;
-  const a = Number(match[1]);
-  const b = Number(match[2]);
-  if (a < 1 || a > 12 || b < 1 || b > 12 || a === b) return null;
-  return `which could mean ${a} ${MONTHS_LONG[b - 1]} or ${b} ${MONTHS_LONG[a - 1]}`;
+  const first = Number(match[1]);
+  const second = Number(match[2]);
+  if (first < 1 || first > 12 || second < 1 || second > 12 || first === second) return null;
+  return { first, second };
+}
+
+// Exported so the results screen highlights exactly the dates this check flags.
+export function isAmbiguousDate(raw: string | null): boolean {
+  return raw !== null && ambiguousParts(raw) !== null;
+}
+
+function ambiguousDateProblem(name: string, raw: string, iso: string | null): string {
+  const { first, second } = ambiguousParts(raw)!;
+  const printed = `${capitalise(name)} is printed as "${raw}"`;
+  const bothMeanings = `${first} ${MONTHS_LONG[second - 1]} or ${second} ${MONTHS_LONG[first - 1]}`;
+  if (iso === null) return `${printed}, which could mean ${bothMeanings}. Please confirm.`;
+
+  const [year, month, day] = iso.split("-").map(Number);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  // The other reading keeps the year the AI read, since only day and month can be swapped.
+  const other =
+    day === first && month === second ? `${year}-${pad(first)}-${pad(second)}`
+    : day === second && month === first ? `${year}-${pad(second)}-${pad(first)}`
+    : null;
+  return other
+    ? `${printed}. It was read as ${formatDate(iso)}, but it could also mean ${formatDate(other)}. Please confirm.`
+    : `${printed}. It was read as ${formatDate(iso)}, but it could mean ${bothMeanings}. Please confirm.`;
 }
 
 function datesReadReliably(invoice: Invoice): Check {
@@ -127,11 +153,10 @@ function datesReadReliably(invoice: Invoice): Check {
   const problems: string[] = [];
   const readOk: string[] = [];
   for (const { name, raw, iso } of dates) {
-    if (iso === null) {
-      const hint = ambiguityHint(raw!);
-      problems.push(
-        `${capitalise(name)} is printed as "${raw}", ${hint ?? "which couldn't be read as a clear date"}. Please confirm.`,
-      );
+    if (isAmbiguousDate(raw)) {
+      problems.push(ambiguousDateProblem(name, raw!, iso));
+    } else if (iso === null) {
+      problems.push(`${capitalise(name)} is printed as "${raw}", which couldn't be read as a clear date. Please confirm.`);
     } else {
       readOk.push(`${name} "${raw}" was read as ${formatDate(iso)}`);
     }
