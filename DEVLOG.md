@@ -122,3 +122,5 @@ Manual testing with sample invoices found five problems. Each one below says wha
 - Change: when only the identical-file rule could have matched, the pass reason is "Only checked for an identical file, because no vendor or invoice number was found." That's when there's no vendor, or no invoice number and no total and date to match on.
 
 Tests: 10 new. The trust-check tests cover an ambiguous date the AI converted (flagged), one it left as null (flagged once), 25/04/2026 and 04/04/2026 (not flagged), a month-first conversion, and "Due on receipt" flagged once. The duplicate tests cover which rule fired and the file-only pass reason. 60 tests in total, all passing. Lint and build pass.
+
+- Deploy prep: set `maxDuration = 90` on /api/extract (worst case 30 s main + 30 s backup + DB, under Vercel Hobby's 300 s max); 4 MB upload cap is below Vercel's 4.5 MB request body limit.

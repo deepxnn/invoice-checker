@@ -18,6 +18,10 @@ const ALLOWED_TYPES = new Set([
   "image/webp",
 ]);
 
+// Worst case: main model times out (30 s), backup runs its full 30 s, then the duplicate lookup (≤5 s) and
+// save. 90 s covers that with margin; Vercel Hobby allows up to 300 s.
+export const maxDuration = 90;
+
 // Vercel rejects request bodies above ~4.5 MB, so cap below that with room for form overhead.
 const MAX_BYTES = 4 * 1024 * 1024;
 
