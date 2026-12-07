@@ -1,3 +1,5 @@
+import { InvoiceUpload } from "./invoice-upload";
+
 export default function Home() {
   return (
     <main className="mx-auto w-full max-w-2xl px-6 py-16">
@@ -5,6 +7,7 @@ export default function Home() {
       <p className="mt-4 text-lg">
         Upload a supplier invoice to check it before approval.
       </p>
+      <InvoiceUpload />
     </main>
   );
 }
