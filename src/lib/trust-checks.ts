@@ -143,6 +143,17 @@ function datesReadReliably(invoice: Invoice): Check {
 // Suppliers round each line to the penny, so a line can be 0.01 off quantity × unit price and still be right.
 const LINE_TOLERANCE_CENTS = 1;
 
+// Multiply by the unit price in cents so a fractional quantity (e.g. 1.5 hours) still rounds once.
+function expectedLineCents(item: LineItem): number {
+  return Math.round(item.quantity! * cents(item.unitPrice!));
+}
+
+// Exported so the results screen highlights exactly the lines this check flags.
+export function lineMathsWrong(item: LineItem): boolean {
+  if (item.quantity === null || item.unitPrice === null || item.amount === null) return false;
+  return Math.abs(expectedLineCents(item) - cents(item.amount)) > LINE_TOLERANCE_CENTS;
+}
+
 function lineItemMaths(invoice: Invoice): Check {
   const complete = invoice.lineItems
     .map((item, index) => ({ item, index }))
@@ -159,10 +170,9 @@ function lineItemMaths(invoice: Invoice): Check {
 
   const problems: string[] = [];
   for (const { item, index } of complete) {
-    // Multiply by the unit price in cents so a fractional quantity (e.g. 1.5 hours) still rounds once.
-    const expected = Math.round(item.quantity! * cents(item.unitPrice!));
+    const expected = expectedLineCents(item);
     const printed = cents(item.amount!);
-    if (Math.abs(expected - printed) > LINE_TOLERANCE_CENTS) {
+    if (lineMathsWrong(item)) {
       problems.push(
         `${lineName(item, index)}: ${item.quantity} × ${formatCents(cents(item.unitPrice!))} = ${formatCents(expected)}, but the amount says ${formatCents(printed)}.`,
       );

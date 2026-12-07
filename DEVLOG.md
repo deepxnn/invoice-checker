@@ -67,3 +67,18 @@
 - Separate messages for the clerk: 429 → "We've reached the AI service's usage limit. Please try again later." If both models are overloaded (503/504) or time out → "Google's AI service is overloaded right now. Please try again in a few minutes."
 - Tests: `src/lib/model-fallback.test.ts` (6) covers 503, 504, timeout, 429, 400 and success, with no real API calls. 44 tests in total, all passing.
 - Real test of the backup model: with the fallback forced temporarily (since removed), it read both samples, `sample-invoice-clean.pdf` (Brightline, INV-2026-0417, 4,190.40) and `sample-invoice-image.png` (Greenway, GGM-1182, 3,339.00), with every field correct, and all checks passed. Each took 2–4 seconds. Both uploads were saved to the duplicate history.
+
+## 7 Dec 2026 – Step 4: Results screen
+
+- Goal: make the result clear to a non-technical clerk. No new features beyond the brief's list, and no new dependencies.
+- Banner at the top of the results: "Looks fine" (green) with "All checks passed. A person still makes the final approval decision.", or "Needs review" (amber) with "N things need a human look before approval" and every review reason listed in the banner. The words "Approved" and "Rejected" are never used. If some checks couldn't run, the green banner adds one line saying so, because "All checks passed" alone would hide that.
+- "Read by: <model>" (with the backup note) sits as a small muted line under the banner.
+- Side by side on wide screens (stacked on narrow ones): on the left, a preview of the uploaded file from a local object URL (`<object>` for PDFs, `<img>` for images). The file isn't uploaded again or stored. The URL is released when the file is replaced or cleared. On the right, the extracted data, then the checks.
+- Field highlighting: fields involved in a "review" check get an amber border and a "Check this" label. Missing values in those fields show "Not found" in amber. Missing values that no check flags (for example no tax) stay grey. The rules live in one object, `FIELDS_FLAGGED_BY_CHECK` in `src/app/results.tsx`, keyed by check id. To highlight exactly the lines the line-maths check flags, `lineMathsWrong` is now exported from `src/lib/trust-checks.ts` and used by both the check and the screen.
+- Each date shows as one field: the date as we read it, with "printed as …" beneath, so the clerk can spot a day/month swap. A printed date that couldn't be read shows the printed text and "couldn't be read as a clear date".
+- Checks are grouped under "Needs review", "Not checked" and "Passed". Each group has a heading and an icon (⚠, –, ✓) as well as a colour. Empty groups are hidden.
+- Loading: "Reading the invoice… this can take up to a minute." The file picker and button are disabled while waiting.
+- File picker: the white-on-white button came from the OS dark mode turning the text light. The real input is now visually hidden behind a readable "Choose file" button, with the chosen file name (or "No file chosen") beside it.
+- "Check another invoice" at the end of the results clears the file, the results and the preview.
+- Theme: one light theme (very light grey page, white panels, dark text). The dark-mode CSS was removed, and `color-scheme: light` keeps the browser's own controls light. The page is wider (`max-w-6xl`) to fit two columns. The upload form stays narrow.
+- Tests, lint and build pass (44 tests). The screen hasn't been checked in a browser yet.
