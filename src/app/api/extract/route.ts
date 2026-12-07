@@ -2,6 +2,7 @@ import { ApiError } from "@google/genai";
 
 import { ExtractionFormatError, extractInvoice } from "@/lib/extract-invoice";
 import { MissingApiKeyError } from "@/lib/gemini";
+import { runTrustChecks } from "@/lib/trust-checks";
 
 const ALLOWED_TYPES = new Set([
   "application/pdf",
@@ -15,6 +16,14 @@ const MAX_BYTES = 4 * 1024 * 1024;
 
 function error(message: string, status: number) {
   return Response.json({ error: message }, { status });
+}
+
+// The server's local date. On Vercel that's UTC, which can be a day off from the council's date;
+// the future-date check allows one day of grace for that.
+function todayIso(): string {
+  const now = new Date();
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
 }
 
 export async function POST(request: Request) {
@@ -39,7 +48,9 @@ export async function POST(request: Request) {
   try {
     const data = Buffer.from(await file.arrayBuffer());
     const invoice = await extractInvoice(data, file.type);
-    return Response.json({ invoice });
+    // Checks run on our side after extraction, so the model never sees or shapes the verdict.
+    const checks = runTrustChecks(invoice, todayIso());
+    return Response.json({ invoice, checks });
   } catch (err) {
     // Log only our own short messages or the HTTP status; raw SDK errors can echo request details.
     if (err instanceof MissingApiKeyError) {

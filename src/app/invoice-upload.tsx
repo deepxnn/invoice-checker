@@ -3,12 +3,13 @@
 import { useState, type FormEvent, type ReactNode } from "react";
 
 import type { Invoice } from "@/lib/invoice-schema";
+import type { CheckStatus, TrustResult } from "@/lib/trust-checks";
 
 type State =
   | { status: "idle" }
   | { status: "loading" }
   | { status: "error"; message: string }
-  | { status: "done"; invoice: Invoice };
+  | { status: "done"; invoice: Invoice; checks: TrustResult };
 
 export function InvoiceUpload() {
   const [state, setState] = useState<State>({ status: "idle" });
@@ -27,14 +28,14 @@ export function InvoiceUpload() {
     try {
       const res = await fetch("/api/extract", { method: "POST", body: formData });
       const body = await res.json().catch(() => null);
-      if (!res.ok || !body?.invoice) {
+      if (!res.ok || !body?.invoice || !body?.checks) {
         setState({
           status: "error",
           message: body?.error ?? "Something went wrong while reading the invoice. Please try again.",
         });
         return;
       }
-      setState({ status: "done", invoice: body.invoice });
+      setState({ status: "done", invoice: body.invoice, checks: body.checks });
     } catch {
       setState({
         status: "error",
@@ -71,7 +72,12 @@ export function InvoiceUpload() {
         )}
       </div>
 
-      {state.status === "done" && <InvoiceDetails invoice={state.invoice} />}
+      {state.status === "done" && (
+        <>
+          <InvoiceDetails invoice={state.invoice} />
+          <TrustChecks result={state.checks} />
+        </>
+      )}
     </div>
   );
 }
@@ -164,6 +170,46 @@ function InvoiceDetails({ invoice }: { invoice: Invoice }) {
           </tbody>
         </table>
       </div>
+    </section>
+  );
+}
+
+// What we couldn't verify comes straight after the problems, so it isn't buried under the passes.
+const STATUS_ORDER: Record<CheckStatus, number> = { review: 0, not_checked: 1, pass: 2 };
+
+const STATUS_DISPLAY: Record<CheckStatus, { text: string; className: string }> = {
+  review: { text: "Review", className: "text-amber-800" },
+  not_checked: { text: "Not checked", className: "text-gray-500" },
+  pass: { text: "Pass", className: "text-green-800" },
+};
+
+function TrustChecks({ result }: { result: TrustResult }) {
+  // Stable sort keeps the checks' own order within each group.
+  const ordered = [...result.checks].sort((a, b) => STATUS_ORDER[a.status] - STATUS_ORDER[b.status]);
+  const needsReview = result.overall === "needs_review";
+
+  return (
+    <section className="mt-8">
+      <h2 className="text-lg font-semibold">Checks</h2>
+      <p
+        className={`mt-3 rounded border px-4 py-3 font-medium ${
+          needsReview
+            ? "border-amber-300 bg-amber-50 text-amber-900"
+            : "border-green-300 bg-green-50 text-green-900"
+        }`}
+      >
+        {needsReview ? "Needs review" : "Looks fine"}
+      </p>
+      <ul className="mt-3 space-y-2 text-sm">
+        {ordered.map((check) => (
+          <li key={check.id} className="border-b border-gray-200 pb-2">
+            <span className={`mr-2 font-medium ${STATUS_DISPLAY[check.status].className}`}>
+              {STATUS_DISPLAY[check.status].text}
+            </span>
+            <span className="font-medium">{check.label}:</span> {check.reason}
+          </li>
+        ))}
+      </ul>
     </section>
   );
 }

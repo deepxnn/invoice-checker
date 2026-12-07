@@ -23,3 +23,18 @@
 - Home page: file picker, "Check invoice" button, loading and error states, and simple tables for the extracted fields, line items and totals. Missing values show as "Not found".
 - Tested on `gemini-3.6-flash` with a sample PDF and a sample PNG, both returning 200 in about 5 seconds. In the PDF, an ambiguous date (03/04/2026) came back as null and a wrong printed total was copied unchanged. In the PNG, the dates were converted correctly and the currency was read as USD from the `$` symbol.
 - No trust checks, flags or database yet.
+
+## 7 Dec 2026 – Step 3a: Trust checks
+
+- Added one dev dependency: `vitest`, pinned to version 4. Version 5 needs `@types/node` 22 or later, and this project uses `^20`. Version 4 works with Node 20 types, so no other package had to change.
+- `src/lib/trust-checks.ts`: `runTrustChecks(invoice, today)` is a pure function with no AI, network or database. It returns `overall` ("looks_fine" only if every check passes, otherwise "needs_review") and a list of checks. Each check has a plain-English reason, including when it passes. Nothing is ever rejected; checks only flag.
+- Checks: required details present; due date and currency present; dates read reliably (quotes the printed text and spells out both meanings when day and month could be swapped); quantity × unit price = amount for each line; line items add up to the subtotal; subtotal + tax = total (uses the line-item sum when there's no subtotal, and says so when it treats missing tax as 0); invoice date isn't in the future and due date isn't before the invoice date; total is above zero.
+- All money comparisons use whole cents (`Math.round(x * 100)`), so amounts like 0.1 + 0.2 still match 0.30. Reasons show money with 2 decimals and thousands separators.
+- A check whose values are missing isn't hidden. It gets a third status, "not_checked", with a reason such as "Not checked: no subtotal on the invoice." These are shown in neutral grey and don't affect the overall result, so the clerk can see what we couldn't verify. One exception: if there's a subtotal but a line has no amount, that's flagged for review, because the subtotal can't be confirmed.
+- An invoice date that was printed but couldn't be converted is flagged only by the date check. The required-fields check lists the invoice date as missing only when nothing was printed, so the same problem isn't flagged twice.
+- The invoice date counts as "in the future" only if it's more than 1 day after the server's date. The server runs in UTC, and the council or supplier may already be on the next day.
+- The per-line check (quantity × unit price = amount) allows a 0.01 difference, because suppliers round each line. The subtotal and total checks stay exact to the cent.
+- `src/lib/trust-checks.test.ts`: 21 vitest tests. `npm test` runs them once (`vitest run`).
+- Known Windows quirk: if the terminal's working directory starts with a lowercase drive letter (`d:\...`), vitest fails with "Cannot read properties of undefined (reading 'config')". Running from `D:\...` works.
+- `POST /api/extract` now returns `{ invoice, checks }`. The checks run on the server after extraction, using the server's local date as "today". The AI never sees the results.
+- Home page: under the extracted data, a plain "Checks" list shows "Looks fine" or "Needs review", then each check with its status and reason. Checks are listed in this order: needs review, then not checked, then passed. Step 4 will design the real results screen.
