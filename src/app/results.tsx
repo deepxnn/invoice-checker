@@ -107,9 +107,9 @@ export function Results({ invoice, result, model, file, fileUrl, onReset }: Resu
       <Banner result={result} />
       <ReadBy model={model} />
 
-      <div className="mt-8 grid gap-8 lg:grid-cols-2">
+      <div className="mt-8 grid gap-6 lg:grid-cols-2">
         <InvoicePreview file={file} url={fileUrl} />
-        <div className="space-y-8">
+        <div className="space-y-6">
           <ExtractedData invoice={invoice} flagged={flagged} />
           <ChecksList checks={result.checks} />
         </div>
@@ -135,11 +135,11 @@ function Banner({ result }: { result: TrustResult }) {
 
   if (result.overall === "looks_fine") {
     return (
-      <section className="rounded-lg border-2 border-green-600 bg-green-50 px-5 py-4 text-green-950">
-        <h2 className="text-xl font-semibold">
+      <section className="rounded-xl border-2 border-green-600 bg-green-50 px-6 py-5 text-green-950">
+        <h2 className="text-2xl font-bold tracking-tight">
           <span aria-hidden="true">✓ </span>Looks fine
         </h2>
-        <p className="mt-1">All checks passed. A person still makes the final approval decision.</p>
+        <p className="mt-2">All checks passed. A person still makes the final approval decision.</p>
         {/* "All checks passed" alone would hide that some checks couldn't run at all. */}
         {notChecked > 0 && (
           <p className="mt-1 text-sm">
@@ -151,11 +151,11 @@ function Banner({ result }: { result: TrustResult }) {
   }
 
   return (
-    <section className="rounded-lg border-2 border-amber-500 bg-amber-50 px-5 py-4 text-amber-950">
-      <h2 className="text-xl font-semibold">
+    <section className="rounded-xl border-2 border-amber-500 bg-amber-50 px-6 py-5 text-amber-950">
+      <h2 className="text-2xl font-bold tracking-tight">
         <span aria-hidden="true">⚠ </span>Needs review
       </h2>
-      <p className="mt-1">
+      <p className="mt-2">
         {review.length} {review.length === 1 ? "thing needs" : "things need"} a human look before approval:
       </p>
       <ul className="mt-2 list-disc space-y-1 pl-6">
@@ -188,10 +188,10 @@ function InvoicePreview({ file, url }: { file: File; url: string }) {
   const pdfUrl = `${url}#view=FitH&toolbar=0&navpanes=0`;
 
   return (
-    <section className="lg:sticky lg:top-4 lg:self-start">
+    <section className="rounded-xl border border-gray-200 bg-white p-6 shadow-sm lg:sticky lg:top-4 lg:self-start">
       <h2 className="text-lg font-semibold">Your invoice</h2>
       <p className="mt-1 truncate text-sm text-gray-500">{file.name}</p>
-      <div className="mt-2 h-[80vh] overflow-hidden rounded-lg border border-gray-300 bg-gray-100">
+      <div className="mt-3 h-[75vh] overflow-hidden rounded-lg border border-gray-200 bg-gray-100">
         {/* key={url}: every new file gets a brand-new viewer, so nothing carries over from the last one. */}
         {isPdf ? (
           <object key={url} data={pdfUrl} type="application/pdf" className="h-full w-full">
@@ -205,7 +205,7 @@ function InvoicePreview({ file, url }: { file: File; url: string }) {
           <img key={url} src={url} alt={`The uploaded invoice, ${file.name}`} className="h-full w-full object-contain" />
         )}
       </div>
-      <a href={url} target="_blank" rel="noreferrer" className="mt-2 inline-block text-sm text-blue-700 underline">
+      <a href={url} target="_blank" rel="noreferrer" className="mt-3 inline-block text-sm text-blue-700 underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600">
         Open in new tab
       </a>
     </section>
@@ -255,18 +255,28 @@ function dateValue(iso: string | null, raw: string | null): ReactNode | null {
   return null;
 }
 
-function Field({ label, value, flagged }: { label: string; value: ReactNode | null; flagged: boolean }) {
+type FieldProps = {
+  label: string;
+  value: ReactNode | null;
+  flagged: boolean;
+  numeric?: boolean;
+  emphasis?: boolean;
+};
+
+function Field({ label, value, flagged, numeric = false, emphasis = false }: FieldProps) {
   return (
     <div
       className={`flex items-baseline justify-between gap-4 px-3 py-2 ${
         flagged ? "my-1 rounded-md border-2 border-amber-500 bg-amber-50" : "border-b border-gray-200"
       }`}
     >
-      <dt className="font-medium text-gray-700">
+      <dt className={emphasis ? "font-semibold text-gray-900" : "font-medium text-gray-700"}>
         {label}
         {flagged && <CheckThis />}
       </dt>
-      <dd className="text-right">{value ?? <NotFound flagged={flagged} />}</dd>
+      <dd className={`text-right ${numeric ? "tabular-nums" : ""} ${emphasis ? "text-xl font-semibold text-gray-900" : ""}`}>
+        {value ?? <NotFound flagged={flagged} />}
+      </dd>
     </div>
   );
 }
@@ -286,7 +296,7 @@ function ExtractedData({ invoice, flagged }: { invoice: Invoice; flagged: Set<Fi
   ];
 
   return (
-    <section className="space-y-8">
+    <section className="rounded-xl border border-gray-200 bg-white p-6 shadow-sm space-y-8">
       <div>
         <h2 className="text-lg font-semibold">What the AI read</h2>
         <dl className="mt-3">
@@ -302,7 +312,14 @@ function ExtractedData({ invoice, flagged }: { invoice: Invoice; flagged: Set<Fi
         <h2 className="text-lg font-semibold">Totals</h2>
         <dl className="mt-3">
           {totals.map(([label, key, value]) => (
-            <Field key={key} label={label} value={value} flagged={flagged.has(key)} />
+            <Field
+              key={key}
+              label={label}
+              value={value}
+              flagged={flagged.has(key)}
+              numeric
+              emphasis={key === "total"}
+            />
           ))}
         </dl>
       </div>
@@ -312,7 +329,7 @@ function ExtractedData({ invoice, flagged }: { invoice: Invoice; flagged: Set<Fi
 
 // Borders go on the cells rather than the row, because table rows don't reliably draw outlines.
 function cellClass(flagged: boolean, position: "first" | "middle" | "last", align: "left" | "right"): string {
-  const base = `py-2 px-2 align-top ${align === "right" ? "text-right" : "text-left"}`;
+  const base = `py-2 px-2 align-top ${align === "right" ? "text-right tabular-nums" : "text-left"}`;
   if (!flagged) return `${base} border-b border-gray-200`;
   const sides = position === "first" ? "border-l-2" : position === "last" ? "border-r-2" : "";
   return `${base} border-y-2 ${sides} border-amber-500 bg-amber-50`;
@@ -373,7 +390,7 @@ const CHECK_GROUPS: { status: CheckStatus; heading: string; icon: string; iconCl
 
 function ChecksList({ checks }: { checks: Check[] }) {
   return (
-    <section>
+    <section className="rounded-xl border border-gray-200 bg-white p-6 shadow-sm">
       <h2 className="text-lg font-semibold">Checks</h2>
       {CHECK_GROUPS.map(({ status, heading, icon, iconClass }) => {
         const inGroup = checks.filter((c) => c.status === status);
@@ -385,7 +402,7 @@ function ChecksList({ checks }: { checks: Check[] }) {
             </h3>
             <ul className="mt-2 space-y-2">
               {inGroup.map((check) => (
-                <li key={check.id} className="flex gap-3 border-b border-gray-200 pb-2">
+                <li key={check.id} className="flex gap-3 border-b border-gray-100 pb-2 last:border-b-0">
                   <span
                     aria-hidden="true"
                     className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-sm font-bold ${iconClass}`}
