@@ -84,7 +84,7 @@ Next.js 16 (App Router) with React and TypeScript, Tailwind CSS, Google Gemini v
 
 ### Run it locally
 
-You'll need Node.js 20 or newer, a free Gemini API key from https://aistudio.google.com, and a free Postgres database from https://neon.tech.
+You'll need Node.js 22.9 or newer (the `db:clear` script uses a Node option added in 22.9), a free Gemini API key from https://aistudio.google.com, and a free Postgres database from https://neon.tech.
 
 ```bash
 git clone https://github.com/deepxnn/invoice-checker.git
@@ -108,6 +108,8 @@ npm test           # runs the unit tests
 npm run db:clear   # empties the upload history (useful between test runs)
 ```
 
+On Windows, if `npm test` fails with "Cannot read properties of undefined (reading 'config')", check that your terminal path starts with a capital drive letter (`D:\...`, not `d:\...`). It's a Vitest issue on Windows, not the app.
+
 The API key and database URL stay on the server only. `.env.local` is ignored by Git, and on Vercel both are set as environment variables.
 
 ### Known limits
@@ -128,8 +130,8 @@ The API key and database URL stay on the server only. `.env.local` is ignored by
 
 Full details are in [VERIFICATION.md](VERIFICATION.md).
 
-- **60 unit tests** (Vitest) cover the trust checks, duplicate rules, name matching, the model fallback decision and the database timeout. They test my own code with made-up data and don't call the AI. Run them with `npm test`.
-- **9 test invoices**, including messy ones: a clean invoice, a wrong total, a wrong line, a UK-style ambiguous date, a resubmitted invoice with a new number, a blurry tilted scan, a messy invoice with a discount and no invoice number label, a letter that isn't an invoice, and an exact duplicate. For each one I compared every field on screen against the actual invoice.
+- **60 unit tests** (Vitest) cover the trust checks, duplicate rules, name matching, the backup-model decision, the usage-limit log line and the database timeout. They test my own code with made-up data and don't call the AI. Run them with `npm test`.
+- **8 test invoices, 9 uploads**, including messy ones: a clean invoice, a wrong total, a wrong line, a UK-style ambiguous date, a resubmitted invoice with a new number, a blurry tilted scan, a messy invoice with a discount and no invoice number label, and a letter that isn't an invoice. The ninth upload was the clean invoice again, as an exact duplicate. For each one I compared every field on screen against the actual invoice.
 - **The tests found real problems**, which I fixed and re-tested:
   - The AI read the ambiguous date 03/04/2026 as 3 April, even though I'd told it to leave ambiguous dates empty, and my date check trusted it. I moved that decision into my own code.
   - My instruction told the AI to leave discount rows out of the line items, which would have made the totals look wrong. The AI ignored it and included the discount, which was actually right, so I fixed the instruction.
@@ -149,7 +151,7 @@ I used two AI tools, and I was responsible for checking everything they produced
 
 How I checked their work:
 - I ran the tests myself rather than trusting "all tests pass".
-- I compared every extracted field against the real invoice, for all 9 test cases.
+- I compared every extracted field against the real invoice, for all 9 test uploads.
 - When Claude Code made a claim, I asked it to verify it against the documentation.
 - I kept a running log of mistakes in [DEVLOG.md](DEVLOG.md).
 
@@ -175,3 +177,7 @@ Where the AI got things wrong, and how I caught it:
 7. **A council setting for date format**, so dates are read the way the council's suppliers actually write them.
 8. **Separate test and live databases**, and a paid AI plan with proper data-processing terms before any real invoice is used.
 9. **Multi-page and batch uploads**, since the team handles hundreds of invoices a week.
+
+---
+
+## Demo: https://drive.google.com/file/d/1EheGAPWSsSt9U3KBr6sfz5hvaUCjWsd4/view?usp=sharing
