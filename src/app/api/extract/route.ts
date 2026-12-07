@@ -1,8 +1,15 @@
+import { createHash } from "node:crypto";
+
 import { ApiError } from "@google/genai";
+
+import { findPossibleDuplicates, MissingDatabaseUrlError, saveUpload } from "@/db";
+import { checkDuplicates, DUPLICATES_NOT_CHECKED, duplicateFields } from "@/lib/duplicate-check";
 
 import { ExtractionFormatError, extractInvoice } from "@/lib/extract-invoice";
 import { MissingApiKeyError } from "@/lib/gemini";
-import { runTrustChecks } from "@/lib/trust-checks";
+import { isOverloadedOrTimedOut } from "@/lib/model-fallback";
+import type { Invoice } from "@/lib/invoice-schema";
+import { overallResult, runTrustChecks, type Check, type TrustResult } from "@/lib/trust-checks";
 
 const ALLOWED_TYPES = new Set([
   "application/pdf",
@@ -26,6 +33,49 @@ function todayIso(): string {
   return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
 }
 
+// The database only adds the duplicate check; if it's down the clerk still gets every other check.
+async function withDuplicateCheck(invoice: Invoice, fileHash: string, trust: TrustResult): Promise<TrustResult> {
+  const fields = duplicateFields(invoice, fileHash);
+
+  let duplicate: Check;
+  try {
+    const past = await findPossibleDuplicates(fields.fileHash, fields.vendorKey);
+    duplicate = checkDuplicates(fields, past);
+  } catch (err) {
+    logDatabaseError("load past uploads", err);
+    // Skip the save too: if the lookup just failed, a second call would most likely fail and add another wait.
+    return withCheck(trust, DUPLICATES_NOT_CHECKED);
+  }
+
+  const result = withCheck(trust, duplicate);
+  try {
+    // Saved even when flagged, so a later upload is still compared against this one.
+    await saveUpload({
+      ...fields,
+      vendorName: invoice.vendorName,
+      invoiceNumber: invoice.invoiceNumber,
+      currency: invoice.currency,
+      overallResult: result.overall,
+    });
+  } catch (err) {
+    logDatabaseError("save this upload", err);
+  }
+  return result;
+}
+
+function withCheck(trust: TrustResult, extra: Check): TrustResult {
+  const checks = [...trust.checks, extra];
+  return { overall: overallResult(checks), checks };
+}
+
+// Never logs the driver's message: it can contain the connection string.
+function logDatabaseError(action: string, err: unknown) {
+  const detail = err instanceof MissingDatabaseUrlError
+    ? "DATABASE_URL is not set"
+    : err instanceof Error ? err.name : typeof err;
+  console.error(`[extract] Couldn't ${action} (${detail}).`);
+}
+
 export async function POST(request: Request) {
   let formData: FormData;
   try {
@@ -47,21 +97,27 @@ export async function POST(request: Request) {
 
   try {
     const data = Buffer.from(await file.arrayBuffer());
-    const invoice = await extractInvoice(data, file.type);
+    const { invoice, model, usedFallback } = await extractInvoice(data, file.type);
     // Checks run on our side after extraction, so the model never sees or shapes the verdict.
-    const checks = runTrustChecks(invoice, todayIso());
-    return Response.json({ invoice, checks });
+    const trust = runTrustChecks(invoice, todayIso());
+    const fileHash = createHash("sha256").update(data).digest("hex");
+    const checks = await withDuplicateCheck(invoice, fileHash, trust);
+    return Response.json({ invoice, checks, model: { name: model, usedFallback } });
   } catch (err) {
     // Log only our own short messages or the HTTP status; raw SDK errors can echo request details.
     if (err instanceof MissingApiKeyError) {
       console.error("[extract] Gemini API key is not configured.");
       return error("The invoice reader isn't set up on the server yet. Please contact support.", 500);
     }
+    // Reaching here with this error means the backup model was overloaded or timed out too.
+    if (isOverloadedOrTimedOut(err)) {
+      console.error(`[extract] Both models were overloaded or timed out (${err instanceof ApiError ? `status ${err.status}` : (err as Error).name}).`);
+      return error("Google's AI service is overloaded right now. Please try again in a few minutes.", 503);
+    }
     if (err instanceof ApiError) {
       console.error(`[extract] Gemini API error, status ${err.status}.`);
-      // 503 is Gemini's "model overloaded" answer; to the clerk it's the same as a rate limit.
-      if (err.status === 429 || err.status === 503) {
-        return error("The AI service is busy. Please wait a minute and try again.", 429);
+      if (err.status === 429) {
+        return error("We've reached the AI service's usage limit. Please try again later.", 429);
       }
       return error("The AI service couldn't read this invoice right now. Please try again later.", 502);
     }
@@ -69,7 +125,7 @@ export async function POST(request: Request) {
       console.error(`[extract] ${err.message}`);
       return error("The AI service returned data we couldn't use. Please try again, or check the invoice by hand.", 502);
     }
-    // The error name (e.g. AbortError on timeout) is enough to diagnose without leaking request details.
+    // The error name is enough to diagnose without leaking request details.
     console.error(`[extract] Unexpected error during extraction: ${err instanceof Error ? err.name : typeof err}.`);
     return error("Something went wrong while reading the invoice. Please try again.", 500);
   }

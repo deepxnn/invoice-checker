@@ -1,7 +1,8 @@
 import "server-only";
 
-import { GEMINI_MODEL, getGeminiClient } from "@/lib/gemini";
+import { GEMINI_FALLBACK_MODEL, GEMINI_MODEL, getGeminiClient } from "@/lib/gemini";
 import { invoiceJsonSchema, invoiceSchema, type Invoice } from "@/lib/invoice-schema";
+import { isOverloadedOrTimedOut } from "@/lib/model-fallback";
 
 const INSTRUCTIONS = `You read supplier invoices and copy their data into JSON.
 
@@ -16,12 +17,32 @@ Rules:
 // Thrown when Gemini answered but the answer isn't usable, so the route can tell it apart from SDK/API errors.
 export class ExtractionFormatError extends Error {}
 
-export async function extractInvoice(
-  data: Buffer,
-  mimeType: string,
-): Promise<Invoice> {
+export type Extraction = {
+  invoice: Invoice;
+  // Which model actually read the invoice, so the clerk can see when the backup was used.
+  model: string;
+  usedFallback: boolean;
+};
+
+// One call to the main model, and at most one to the backup if Google was overloaded or too slow.
+// Any other error (quota, bad request, unusable answer) is thrown as is: the backup wouldn't help.
+export async function extractInvoice(data: Buffer, mimeType: string): Promise<Extraction> {
+  try {
+    return { invoice: await extractWith(GEMINI_MODEL, data, mimeType), model: GEMINI_MODEL, usedFallback: false };
+  } catch (err) {
+    if (!isOverloadedOrTimedOut(err)) throw err;
+    console.warn(`[extract] ${GEMINI_MODEL} was overloaded or timed out; trying ${GEMINI_FALLBACK_MODEL}.`);
+  }
+  return {
+    invoice: await extractWith(GEMINI_FALLBACK_MODEL, data, mimeType),
+    model: GEMINI_FALLBACK_MODEL,
+    usedFallback: true,
+  };
+}
+
+async function extractWith(model: string, data: Buffer, mimeType: string): Promise<Invoice> {
   const response = await getGeminiClient().models.generateContent({
-    model: GEMINI_MODEL,
+    model,
     contents: [
       {
         role: "user",

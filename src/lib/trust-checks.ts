@@ -16,11 +16,11 @@ export type TrustResult = {
 
 // Floats can't represent most decimal amounts exactly (0.1 + 0.2 !== 0.3), so every
 // money comparison happens in whole cents.
-function cents(value: number): number {
+export function cents(value: number): number {
   return Math.round(value * 100);
 }
 
-function formatCents(value: number): string {
+export function formatCents(value: number): string {
   return (value / 100).toLocaleString("en-GB", {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
@@ -34,7 +34,7 @@ const MONTHS_LONG = [
 ];
 
 // Formatted by hand rather than with Date so a YYYY-MM-DD string can't shift a day across time zones.
-function formatDate(iso: string): string {
+export function formatDate(iso: string): string {
   const [y, m, d] = iso.split("-").map(Number);
   return `${d} ${MONTHS[m - 1]} ${y}`;
 }
@@ -314,8 +314,10 @@ export function runTrustChecks(invoice: Invoice, today: string): TrustResult {
     totalAboveZero(invoice),
   ];
 
-  return {
-    overall: checks.some((c) => c.status === "review") ? "needs_review" : "looks_fine",
-    checks,
-  };
+  return { overall: overallResult(checks), checks };
+}
+
+// Exported so checks run elsewhere (e.g. the duplicate check, which needs the database) use the same rule.
+export function overallResult(checks: Check[]): TrustResult["overall"] {
+  return checks.some((c) => c.status === "review") ? "needs_review" : "looks_fine";
 }

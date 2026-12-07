@@ -9,7 +9,9 @@ type State =
   | { status: "idle" }
   | { status: "loading" }
   | { status: "error"; message: string }
-  | { status: "done"; invoice: Invoice; checks: TrustResult };
+  | { status: "done"; invoice: Invoice; checks: TrustResult; model: ModelUsed };
+
+type ModelUsed = { name: string; usedFallback: boolean };
 
 export function InvoiceUpload() {
   const [state, setState] = useState<State>({ status: "idle" });
@@ -28,14 +30,14 @@ export function InvoiceUpload() {
     try {
       const res = await fetch("/api/extract", { method: "POST", body: formData });
       const body = await res.json().catch(() => null);
-      if (!res.ok || !body?.invoice || !body?.checks) {
+      if (!res.ok || !body?.invoice || !body?.checks || !body?.model) {
         setState({
           status: "error",
           message: body?.error ?? "Something went wrong while reading the invoice. Please try again.",
         });
         return;
       }
-      setState({ status: "done", invoice: body.invoice, checks: body.checks });
+      setState({ status: "done", invoice: body.invoice, checks: body.checks, model: body.model });
     } catch {
       setState({
         status: "error",
@@ -74,11 +76,22 @@ export function InvoiceUpload() {
 
       {state.status === "done" && (
         <>
+          <ReadBy model={state.model} />
           <InvoiceDetails invoice={state.invoice} />
           <TrustChecks result={state.checks} />
         </>
       )}
     </div>
+  );
+}
+
+// The backup model is less capable, so the clerk should know when it read the invoice.
+function ReadBy({ model }: { model: ModelUsed }) {
+  return (
+    <p className="mt-6 text-xs text-gray-500">
+      Read by: {model.name}
+      {model.usedFallback && " (backup — main model was busy)"}
+    </p>
   );
 }
 
