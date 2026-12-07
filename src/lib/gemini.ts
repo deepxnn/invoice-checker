@@ -7,7 +7,8 @@ import { GoogleGenAI } from "@google/genai";
 // Not gemini-3.8-flash: it returned 503 "high demand" on every call during testing on 7 Dec 2026.
 export const GEMINI_MODEL = "gemini-3.6-flash";
 
-// Backup for when the main model is overloaded or times out: 3.6 returned 503 "high demand" repeatedly on 7 Dec 2026 (quota was not the cause).
+// Backup for when the main model is overloaded, times out or hits its usage limit (429).
+// Added after 3.6 returned 503 "high demand" repeatedly on 7 Dec 2026.
 export const GEMINI_FALLBACK_MODEL = "gemini-3.5-flash-lite";
 
 // Same placeholder as .env.local and the health route, so an unfilled key fails clearly.

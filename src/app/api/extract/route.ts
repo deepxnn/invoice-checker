@@ -109,7 +109,8 @@ export async function POST(request: Request) {
       console.error("[extract] Gemini API key is not configured.");
       return error("The invoice reader isn't set up on the server yet. Please contact support.", 500);
     }
-    // Reaching here with this error means the backup model was overloaded or timed out too.
+    // Overload, timeout and 429 on the main model always go to the backup, so from here on the error is
+    // the backup's. Its failure picks the message: usage-limit only if the backup also hit a 429.
     if (isOverloadedOrTimedOut(err)) {
       console.error(`[extract] Both models were overloaded or timed out (${err instanceof ApiError ? `status ${err.status}` : (err as Error).name}).`);
       return error("Google's AI service is overloaded right now. Please try again in a few minutes.", 503);

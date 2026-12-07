@@ -2,7 +2,7 @@ import "server-only";
 
 import { GEMINI_FALLBACK_MODEL, GEMINI_MODEL, getGeminiClient } from "@/lib/gemini";
 import { invoiceJsonSchema, invoiceSchema, type Invoice } from "@/lib/invoice-schema";
-import { isOverloadedOrTimedOut } from "@/lib/model-fallback";
+import { isUsageLimit, quotaSummary, shouldTryBackup } from "@/lib/model-fallback";
 
 const INSTRUCTIONS = `You read supplier invoices and copy their data into JSON.
 
@@ -24,14 +24,16 @@ export type Extraction = {
   usedFallback: boolean;
 };
 
-// One call to the main model, and at most one to the backup if Google was overloaded or too slow.
-// Any other error (quota, bad request, unusable answer) is thrown as is: the backup wouldn't help.
+// One call to the main model, and at most one to the backup if Google was overloaded, too slow, or at
+// the main model's usage limit. Any other error (bad request, unusable answer) is thrown as is.
+// When the backup also fails, its error is the one thrown, so the clerk's message reflects the last attempt.
 export async function extractInvoice(data: Buffer, mimeType: string): Promise<Extraction> {
   try {
     return { invoice: await extractWith(GEMINI_MODEL, data, mimeType), model: GEMINI_MODEL, usedFallback: false };
   } catch (err) {
-    if (!isOverloadedOrTimedOut(err)) throw err;
-    console.warn(`[extract] ${GEMINI_MODEL} was overloaded or timed out; trying ${GEMINI_FALLBACK_MODEL}.`);
+    if (!shouldTryBackup(err)) throw err;
+    const why = isUsageLimit(err) ? "was at its usage limit" : "was overloaded or timed out";
+    console.warn(`[extract] ${GEMINI_MODEL} ${why}; trying ${GEMINI_FALLBACK_MODEL}.`);
   }
   return {
     invoice: await extractWith(GEMINI_FALLBACK_MODEL, data, mimeType),
@@ -40,8 +42,24 @@ export async function extractInvoice(data: Buffer, mimeType: string): Promise<Ex
   };
 }
 
+// Logged so we can learn from real 429s which quota ran out (per minute or per day, per model or shared).
+function logUsageLimit(model: string, err: unknown) {
+  if (isUsageLimit(err)) console.warn(`[extract] 429 from ${model}: ${quotaSummary(err)}.`);
+}
+
 async function extractWith(model: string, data: Buffer, mimeType: string): Promise<Invoice> {
-  const response = await getGeminiClient().models.generateContent({
+  let response;
+  try {
+    response = await requestExtraction(model, data, mimeType);
+  } catch (err) {
+    logUsageLimit(model, err);
+    throw err;
+  }
+  return parseExtraction(response.text);
+}
+
+function requestExtraction(model: string, data: Buffer, mimeType: string) {
+  return getGeminiClient().models.generateContent({
     model,
     contents: [
       {
@@ -59,8 +77,9 @@ async function extractWith(model: string, data: Buffer, mimeType: string): Promi
       responseJsonSchema: invoiceJsonSchema,
     },
   });
+}
 
-  const text = response.text;
+function parseExtraction(text: string | undefined): Invoice {
   if (!text) {
     throw new ExtractionFormatError("Gemini returned an empty response.");
   }

@@ -164,7 +164,7 @@ function ReadBy({ model }: { model: ModelUsed }) {
   return (
     <p className="mt-2 text-sm text-gray-500">
       Read by: {model.name}
-      {model.usedFallback && " (backup — main model was busy)"}
+      {model.usedFallback && " (backup — main model was busy or at its usage limit)"}
     </p>
   );
 }

@@ -60,7 +60,7 @@
 ## 7 Dec 2026 – Model fallback
 
 - Uploads were failing with "The AI service is busy" every time. A single test call showed `gemini-3.6-flash` returning **503 UNAVAILABLE** ("This model is currently experiencing high demand"). That's Google overloaded, not our quota (that would be 429), and `gemini-3.8-flash` gave the same 503. `gemini-3.5-flash-lite`, which is stable and on the free tier with PDF/image input and structured output, answered normally ([models](https://aistudio.google.com/docs/models), [pricing](https://aistudio.google.com/docs/pricing)).
-- The main model stays `gemini-3.6-flash`. If it fails with 503, 504 or a timeout, we make exactly one call to `gemini-3.5-flash-lite` (`GEMINI_FALLBACK_MODEL` in `src/lib/gemini.ts`). No other retries. Quota errors (429) and other 4xx errors don't fall back: our quota is shared across models, and a bad request would fail again.
+- The main model stays `gemini-3.6-flash`. If it fails with 503, 504 or a timeout, we make exactly one call to `gemini-3.5-flash-lite` (`GEMINI_FALLBACK_MODEL` in `src/lib/gemini.ts`). No other retries. Other 4xx errors don't fall back, because a bad request would fail again. At first 429 didn't fall back either, on the untested assumption that our quota is shared across models. That was changed the same day (see "429 falls back too" below).
 - The decision is a pure function, `isOverloadedOrTimedOut` in `src/lib/model-fallback.ts`. The SDK enforces its timeout by aborting its own request, which shows up as `AbortError`, so that counts as a timeout too.
 - Per-call timeout lowered from 60 to 30 seconds, so the worst case (main times out, then the backup) is about a minute.
 - The API response now includes `model: { name, usedFallback }`. The results show "Read by: gemini-3.6-flash", or "Read by: gemini-3.5-flash-lite (backup — main model was busy)".
@@ -82,3 +82,14 @@
 - "Check another invoice" at the end of the results clears the file, the results and the preview.
 - Theme: one light theme (very light grey page, white panels, dark text). The dark-mode CSS was removed, and `color-scheme: light` keeps the browser's own controls light. The page is wider (`max-w-6xl`) to fit two columns. The upload form stays narrow.
 - Tests, lint and build pass (44 tests). The screen hasn't been checked in a browser yet.
+
+## 7 Dec 2026 – 429 falls back too
+
+- Uploads started failing with 429 on `gemini-3.6-flash`. The earlier reason for not falling back on 429 ("our quota is shared across models") was an assumption, not something we had checked.
+- What Google's [rate-limit docs](https://aistudio.google.com/docs/rate-limits) actually say: "Rate limits are applied per project, not per API key" and "Limits vary depending on the specific model being used". They don't say whether models share a limit. The per-model numbers are only shown inside AI Studio.
+- One test call to `gemini-3.6-flash` afterwards returned 200, so there was no 429 to inspect. Daily (RPD) quotas only reset at midnight Pacific time, so the earlier 429 was probably a per-minute limit. That's an inference, not confirmed.
+- Change: a 429 on the main model now tries the backup once, the same as 503, 504 and timeouts. This is safe either way. If limits are per model, the backup helps. If they're shared, the backup also returns 429 quickly and the clerk sees the usage-limit message. 400 and other 4xx errors still don't fall back.
+- The clerk's message comes from the backup's error: the usage-limit message only if the backup also returned 429, and the overloaded message if it was overloaded or timed out.
+- "Read by" note for the backup is now "(backup — main model was busy or at its usage limit)".
+- Every 429, from either model, logs one server line with the quota Google names (metric, quota id, dimensions such as model, limit) and the retry delay, e.g. `[extract] 429 from gemini-3.6-flash: quota: …/generate_content_free_tier_requests (GenerateRequestsPerMinutePerProjectPerModel-FreeTier, model=gemini-3.6-flash, limit 10); retry after 33s.` The line is built only from those fields, never the raw message, so no key or invoice data is logged. The next real 429 should show whether the limit was per minute or per day, and per model or shared.
+- Code: `shouldTryBackup`, `isUsageLimit` and `quotaSummary` in `src/lib/model-fallback.ts`. The fallback tests now expect 429 to fall back, and new tests cover the quota summary. 50 tests in total, all passing.
